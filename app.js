@@ -1,9 +1,13 @@
-const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v1";
+const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v2";
 let activeHariFilter = "SEMUA";
 let currentGuruData = null;
 
 function normalisasiNama(nama) {
-  return (nama || "").split(",")[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+  return (nama || "")
+    .split(",")[0]
+    .replace(/^(drs\.?|dr\.?|ir\.?|h\.?|hj\.?|ust\.?)\s+/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
 }
 
 function getNamaMapelDariKode(kode) {
@@ -103,7 +107,7 @@ async function masukKeDashboard(session) {
   document.getElementById("profNip").textContent = session.nip || "-";
   document.getElementById("profHp").textContent = session.no_hp;
 
-  await muatDataJadwalDanTugasGuru(session, false);
+  await muatDataJadwalDanTugasGuru(session, true);
 }
 
 async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
@@ -126,35 +130,54 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
   statusEl.textContent = "⏳ Menyinkronkan dari Supabase...";
   try {
-    // 1. Ambil Dokumen SK/Jadwal terbaru
+    // Ambil dokumen SK/Jadwal terbaru
     const { data: dokList, error: errDok } = await db
       .from("sk_dokumen")
       .select("*")
-      .order("created_at", { ascending: false })
-      .limit(1);
+      .order("updated_at", { ascending: false })
+      .limit(5);
 
     if (errDok) throw errDok;
     if (!dokList || dokList.length === 0) {
-      statusEl.textContent = "⚠️ Belum ada data SK/Jadwal di server";
+      statusEl.textContent = "⚠️ Tabel sk_dokumen kosong di Supabase";
       return;
     }
 
-    const dokAktif = dokList[0];
+    // Prioritaskan dokumen yang sudah punya jadwal harian di sk_jadwal_harian
+    let dokAktif = dokList[0];
+    let jadwalRowsDb = [];
+
+    for (const d of dokList) {
+      const { data: jCheck } = await db
+        .from("sk_jadwal_harian")
+        .select("*")
+        .eq("sk_id", d.id)
+        .order("jam_ke");
+      if (jCheck && jCheck.length > 0) {
+        dokAktif = d;
+        jadwalRowsDb = jCheck;
+        break;
+      }
+    }
+
     const skId = dokAktif.id;
 
-    // 2. Ambil pembagian tugas (SK & Lapangan), jadwal harian, dan guru wali
-    const [resTugas, resJadwal, resWali] = await Promise.all([
+    const [resTugas, resWali] = await Promise.all([
       db.from("sk_pembagian_tugas").select("*").eq("sk_id", skId).order("urutan"),
-      db.from("sk_jadwal_harian").select("*").eq("sk_id", skId).order("jam_ke"),
       db.from("sk_guru_wali").select("*").eq("sk_id", skId)
     ]);
 
+    if (resTugas.error) throw resTugas.error;
+
     const allTugas = resTugas.data || [];
     const namaKey = normalisasiNama(session.nama_guru);
+    const nipClean = (session.nip || "").replace(/\s+/g, "");
 
     const matchGuru = (row) => {
-      if (session.nip && row.nip && row.nip.replace(/\s+/g, "") === session.nip.replace(/\s+/g, "")) return true;
-      return normalisasiNama(row.nama_guru) === namaKey;
+      const rowNip = (row.nip || "").replace(/\s+/g, "");
+      if (nipClean && rowNip && nipClean === rowNip) return true;
+      const rowNama = normalisasiNama(row.nama_guru);
+      return rowNama === namaKey || (namaKey.length >= 6 && rowNama.includes(namaKey)) || (rowNama.length >= 6 && namaKey.includes(rowNama));
     };
 
     const tugasSK = allTugas.find(t => (t.mode_data || "SK") === "SK" && matchGuru(t)) || null;
@@ -162,9 +185,8 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
     const kodeGuruLapangan = tugasLapangan ? Number(tugasLapangan.kode_guru || tugasLapangan.urutan) : null;
 
-    // 3. Saring slot jadwal harian milik guru ini berdasarkan kode_guru lapangan
     const jadwalPribadi = [];
-    (resJadwal.data || []).forEach(row => {
+    jadwalRowsDb.forEach(row => {
       const slots = row.slots || {};
       ROMBEL_KEYS.forEach(r => {
         const listIsi = slots[r.key] || [];
@@ -185,21 +207,31 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
     const dataWali = (resWali.data || []).find(w => normalisasiNama(w.nama_guru) === namaKey) || null;
 
+    let pesanDiagnostik = "";
+    if (jadwalRowsDb.length === 0) {
+      pesanDiagnostik = "Tabel sk_jadwal_harian di Supabase masih kosong. Silakan buka aplikasi skpbm lalu klik 'Simpan ke Supabase'.";
+    } else if (!tugasLapangan) {
+      pesanDiagnostik = `Nama "${session.nama_guru}" belum cocok dengan data di Pembagian Tugas SK/Lapangan.`;
+    }
+
     currentGuruData = {
       dokumen: dokAktif,
       tugasSK,
       tugasLapangan,
       kodeGuruLapangan,
       jadwalPribadi,
-      dataWali
+      dataWali,
+      pesanDiagnostik
     };
 
     localStorage.setItem(cacheKey, JSON.stringify(currentGuruData));
     renderSemuaTampilanGuru(currentGuruData);
-    statusEl.textContent = "🟢 Tersinkron dengan Jadwal Kurikulum";
+    statusEl.textContent = pesanDiagnostik
+      ? "⚠️ Perlu Sinkronisasi Data"
+      : "🟢 Tersinkron dengan Jadwal Kurikulum";
   } catch (err) {
-    console.error(err);
-    statusEl.textContent = "🟡 Offline / Menggunakan Cache Lokal";
+    console.error("Error muatDataJadwalDanTugasGuru:", err);
+    statusEl.textContent = "🔴 Gagal koneksi: " + err.message;
   }
 }
 
@@ -210,9 +242,8 @@ function renderSemuaTampilanGuru(data) {
     `Semester ${dokumen.semester} TA ${dokumen.tahun_ajaran}`;
   document.getElementById("profNomorSK").textContent = dokumen.nomor_sk || "-";
   document.getElementById("kodeGuruBadge").textContent =
-    kodeGuruLapangan ? `Kode Guru: #${kodeGuruLapangan}` : "Kode Guru: -";
+    kodeGuruLapangan ? `Kode Guru: #${kodeGuruLapangan}` : "Kode Guru: Tidak Cocok";
 
-  // Hitung KPI
   const hariIni = getHariIniIndonesia();
   const jpHariIni = jadwalPribadi.filter(j => j.hari === hariIni).length;
   const totalLapangan = tugasLapangan
@@ -272,9 +303,9 @@ function renderJadwalPribadi(data) {
 
   container.innerHTML = html || `
     <div class="card" style="text-align:center; padding:24px;">
-      <strong>Belum ada jadwal mengajar yang terplot untuk akun Anda.</strong>
-      <p style="font-size:0.82rem; color:#64748b; margin-top:6px;">
-        Pastikan Wakasek Kurikulum sudah menekan tombol <em>Simpan ke Supabase</em> pada aplikasi Jadwal PBM.
+      <strong>Belum ada jadwal mengajar yang tampil untuk akun Anda.</strong>
+      <p style="font-size:0.82rem; color:#b45309; margin-top:8px;">
+        ${data.pesanDiagnostik || "Guru ini memiliki 0 JP tatap muka pada Jadwal Lapangan."}
       </p>
     </div>
   `;
@@ -301,7 +332,6 @@ function renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali) {
     `;
   }
 
-  // Tabel Perbandingan Versi SK (Dapodik) vs Lapangan
   const boxComp = document.getElementById("perbandinganAlokasiContainer");
   const skRombel = tugasSK?.jp_rombel || {};
   const lapRombel = tugasLapangan?.jp_rombel || {};
@@ -358,7 +388,6 @@ function renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali) {
     </table>
   `;
 
-  // Siswa Binaan Guru Wali (jika ada)
   const cardWali = document.getElementById("cardGuruWaliContainer");
   const listWali = document.getElementById("listSiswaWaliGuru");
   if (dataWali && Array.isArray(dataWali.siswa_binaan) && dataWali.siswa_binaan.length > 0) {
