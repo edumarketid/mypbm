@@ -1,4 +1,4 @@
-const CACHE_NAME = "mypbm-smkn1wakatobi-v3";
+const CACHE_NAME = "mypbm-smkn1wakatobi-v4";
 const ASSETS = [
   "./",
   "./index.html",
