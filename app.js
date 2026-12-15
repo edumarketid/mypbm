@@ -1,4 +1,4 @@
-const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v5";
+const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v7";
 let activeHariFilter = "SEMUA";
 let currentGuruData = null;
 
@@ -153,6 +153,63 @@ function ekstrakItemSelRombel(rawCell) {
   return hasil;
 }
 
+function ekstrakPetaJpRombel(row) {
+  const peta = {};
+  ROMBEL_KEYS.forEach(r => { peta[r.key] = 0; });
+  if (!row) return peta;
+
+  const jpObj = parseJsonAman(row.jp_rombel, {});
+  if (!jpObj || typeof jpObj !== "object") return peta;
+
+  let adaNilaiLangsung = false;
+  Object.keys(jpObj).forEach(k => {
+    if (k === "_multi_mapel") return;
+    const normKey = k.toLowerCase().replace(/\s+/g, "_");
+    if (Object.prototype.hasOwnProperty.call(peta, normKey)) {
+      const val = Number(jpObj[k] || 0);
+      if (val > 0) {
+        peta[normKey] = val;
+        adaNilaiLangsung = true;
+      }
+    }
+  });
+
+  if (!adaNilaiLangsung && Array.isArray(jpObj._multi_mapel)) {
+    jpObj._multi_mapel.forEach(mItem => {
+      const subJp = mItem?.jp_rombel || {};
+      Object.keys(subJp).forEach(k => {
+        const normKey = k.toLowerCase().replace(/\s+/g, "_");
+        if (Object.prototype.hasOwnProperty.call(peta, normKey)) {
+          peta[normKey] += Number(subJp[k] || 0);
+        }
+      });
+    });
+  }
+
+  return peta;
+}
+
+function ekstrakDaftarMapelRow(row) {
+  if (!row) return "-";
+  const arr = [];
+  const rawMapel = parseJsonAman(row.mapel_diampu, []);
+  if (Array.isArray(rawMapel)) {
+    rawMapel.forEach(m => { if (m && m !== "-") arr.push(m.toString().trim()); });
+  } else if (typeof rawMapel === "string" && rawMapel !== "-") {
+    arr.push(rawMapel.trim());
+  }
+
+  const jpObj = parseJsonAman(row.jp_rombel, {});
+  if (Array.isArray(jpObj?._multi_mapel)) {
+    jpObj._multi_mapel.forEach(mItem => {
+      if (mItem?.mapel && mItem.mapel !== "-" && !arr.includes(mItem.mapel.trim())) {
+        arr.push(mItem.mapel.trim());
+      }
+    });
+  }
+  return arr.length > 0 ? arr.join(", ") : "-";
+}
+
 async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
   const statusEl = document.getElementById("connStatusText");
   const cacheKey = `${CACHE_DATA_GURU_KEY}_${session.no_hp}`;
@@ -188,7 +245,6 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
       return;
     }
 
-    // Pilih sk_id yang memiliki jadwal harian tersimpan
     let dokAktif = dokList[0];
     let jadwalRowsDb = [];
     if (allJadwalRows.length > 0) {
@@ -205,9 +261,10 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
     const skId = dokAktif.id;
 
-    const [resTugas, resWali] = await Promise.all([
+    const [resTugas, resWali, resPiket] = await Promise.all([
       db.from("sk_pembagian_tugas").select("*").eq("sk_id", skId).order("urutan", { ascending: true }),
-      db.from("sk_guru_wali").select("*").eq("sk_id", skId)
+      db.from("sk_guru_wali").select("*").eq("sk_id", skId),
+      db.from("sk_piket").select("*").eq("sk_id", skId).order("urutan_hari", { ascending: true })
     ]);
 
     if (resTugas.error) throw resTugas.error;
@@ -217,9 +274,14 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
     const nipClean = (session.nip || "").replace(/\s+/g, "");
 
     const matchGuru = (row) => {
+      if (!row) return false;
+      if (typeof row === "string") {
+        const rNama = normalisasiNama(row);
+        return rNama === namaKey || (namaKey.length >= 6 && rNama.includes(namaKey));
+      }
       const rowNip = (row.nip || "").replace(/\s+/g, "");
       if (nipClean && rowNip && nipClean === rowNip) return true;
-      const rowNama = normalisasiNama(row.nama_guru);
+      const rowNama = normalisasiNama(row.nama_guru || row.nama);
       return rowNama === namaKey ||
         (namaKey.length >= 6 && rowNama.includes(namaKey)) ||
         (rowNama.length >= 6 && namaKey.includes(rowNama));
@@ -231,7 +293,6 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
     const tugasSK = listSK.find(matchGuru) || null;
     const tugasLapangan = listLap.find(matchGuru) || null;
 
-    // KUNCI UTAMA: Jadwal Harian di skpbm SELALU memakai kode_guru / urutan dari mode LAPANGAN
     let kodeGuruValid = null;
     if (tugasLapangan) {
       const idxLap = listLap.findIndex(t => t.id === tugasLapangan.id);
@@ -241,7 +302,6 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
       kodeGuruValid = Number(tugasSK.kode_guru || tugasSK.urutan || (idxSK + 1));
     }
 
-    // Saring HANYA slot dengan kode_guru === kodeGuruValid (tidak mencampur kode guru lain)
     const jadwalPribadi = [];
     jadwalRowsDb.forEach(row => {
       const slots = parseJsonAman(row.slots, {});
@@ -267,13 +327,35 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
     const dataWali = (resWali.data || []).find(w => normalisasiNama(w.nama_guru) === namaKey) || null;
 
+    const jadwalPiketGuru = [];
+    const piketRows = (!resPiket.error && Array.isArray(resPiket.data)) ? resPiket.data : [];
+
+    piketRows.forEach(pRow => {
+      const hariPiket = (pRow.hari || "").toUpperCase().trim();
+      const daftarAnggota = parseJsonAman(pRow.anggota, []);
+      if (Array.isArray(daftarAnggota)) {
+        const ketemu = daftarAnggota.find(a => matchGuru(a));
+        if (ketemu && hariPiket) {
+          const peran = (typeof ketemu === "object" && (ketemu.jabatan || ketemu.peran || ketemu.tugas))
+            ? (ketemu.jabatan || ketemu.peran || ketemu.tugas)
+            : "Petugas Piket Harian";
+          jadwalPiketGuru.push({
+            hari: hariPiket,
+            urutan_hari: Number(pRow.urutan_hari || 99),
+            keterangan: peran
+          });
+        }
+      }
+    });
+
     currentGuruData = {
       dokumen: dokAktif,
       tugasSK,
       tugasLapangan,
       kodeGuruLapangan: kodeGuruValid,
       jadwalPribadi,
-      dataWali
+      dataWali,
+      jadwalPiketGuru
     };
 
     localStorage.setItem(cacheKey, JSON.stringify(currentGuruData));
@@ -286,7 +368,7 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 }
 
 function renderSemuaTampilanGuru(data) {
-  const { dokumen, tugasSK, tugasLapangan, kodeGuruLapangan, jadwalPribadi, dataWali } = data;
+  const { dokumen, tugasSK, tugasLapangan, kodeGuruLapangan, jadwalPribadi, dataWali, jadwalPiketGuru } = data;
 
   document.getElementById("badgePeriodeAktif").textContent =
     `Semester ${dokumen.semester} TA ${dokumen.tahun_ajaran}`;
@@ -297,22 +379,18 @@ function renderSemuaTampilanGuru(data) {
   const hariIni = getHariIniIndonesia();
   const jpHariIni = jadwalPribadi.filter(j => j.hari === hariIni).length;
 
-  const lapJpObj = parseJsonAman(tugasLapangan?.jp_rombel, {});
-  const skJpObj = parseJsonAman(tugasSK?.jp_rombel, {});
+  const petaLap = ekstrakPetaJpRombel(tugasLapangan);
+  const petaSK = ekstrakPetaJpRombel(tugasSK);
 
-  const totalLapangan = tugasLapangan
-    ? ROMBEL_KEYS.reduce((s, r) => s + Number(lapJpObj[r.key] || 0), 0)
-    : jadwalPribadi.length;
-  const totalSK = tugasSK
-    ? ROMBEL_KEYS.reduce((s, r) => s + Number(skJpObj[r.key] || 0), 0)
-    : 0;
+  const totalLapangan = ROMBEL_KEYS.reduce((s, r) => s + petaLap[r.key], 0) || jadwalPribadi.length;
+  const totalSK = ROMBEL_KEYS.reduce((s, r) => s + petaSK[r.key], 0);
 
   document.getElementById("statJamHariIni").textContent = `${jpHariIni} JP`;
   document.getElementById("statTotalJadwalMinggu").textContent = `${totalLapangan} JP`;
   document.getElementById("statTotalSK").textContent = `${totalSK} JP`;
 
   renderJadwalPribadi(data);
-  renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali);
+  renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali, jadwalPiketGuru);
 }
 
 function renderJadwalPribadi(data) {
@@ -330,7 +408,15 @@ function renderJadwalPribadi(data) {
       .filter(j => j.hari === hari)
       .sort((a, b) => a.jam_ke - b.jam_ke);
 
-    if (items.length === 0 && activeHariFilter === "SEMUA") return;
+    const piketHariIni = (data.jadwalPiketGuru || []).find(p => p.hari === hari);
+
+    if (items.length === 0 && !piketHariIni && activeHariFilter === "SEMUA") return;
+
+    const badgePiketHtml = piketHariIni
+      ? `<div style="background:#fef3c7; color:#92400e; border-left:4px solid #f59e0b; padding:7px 10px; border-radius:8px; font-size:0.8rem; font-weight:700; margin-bottom:8px;">
+           🛡️ Tugas Piket Harian (${piketHariIni.keterangan})
+         </div>`
+      : "";
 
     const slotsHtml = items.length > 0
       ? items.map(it => `
@@ -342,7 +428,7 @@ function renderJadwalPribadi(data) {
             <div class="slot-kelas">${it.rombel}</div>
           </div>
         `).join("")
-      : `<p style="font-size:0.82rem; color:#64748b;">Tidak ada jadwal mengajar pada hari ${hari}.</p>`;
+      : (piketHariIni ? "" : `<p style="font-size:0.82rem; color:#64748b;">Tidak ada jadwal mengajar pada hari ${hari}.</p>`);
 
     html += `
       <div class="card">
@@ -350,6 +436,7 @@ function renderJadwalPribadi(data) {
           <span class="day-badge">HARI ${hari} (${items.length} JP)</span>
           ${hari === hariIni ? `<span class="day-today">Hari Ini</span>` : ""}
         </div>
+        ${badgePiketHtml}
         ${slotsHtml}
       </div>
     `;
@@ -364,51 +451,95 @@ function renderJadwalPribadi(data) {
 
 function ekstrakDaftarTugasTambahan(row) {
   if (!row) return [];
-  const raw = parseJsonAman(row.tugas_tambahan, []);
-  if (!Array.isArray(raw)) return [];
-  return raw
-    .map(item => {
+  const hasil = [];
+
+  const tambahkanItem = (namaRaw, jpRaw) => {
+    const nama = (namaRaw || "").toString().trim();
+    if (!nama || nama === "-" || nama.toLowerCase() === "tidak ada") return;
+    const jp = Number(jpRaw || 0);
+    const idxAda = hasil.findIndex(h => h.nama.toLowerCase() === nama.toLowerCase());
+    if (idxAda === -1) {
+      hasil.push({ nama, jp });
+    } else if (jp > hasil[idxAda].jp) {
+      hasil[idxAda].jp = jp;
+    }
+  };
+
+  const parsed = parseJsonAman(row.tugas_tambahan, row.tugas_tambahan);
+  if (Array.isArray(parsed)) {
+    parsed.forEach(item => {
       if (typeof item === "string") {
-        return { nama: item, jp: 0 };
-      }
-      if (item && typeof item === "object") {
+        item.split(/[\n;,]+/).forEach(part => tambahkanItem(part, 0));
+      } else if (item && typeof item === "object") {
         const nama = item.nama || item.tugas || item.uraian || item.jenis || item.jabatan || "";
-        const jp = Number(item.jp ?? item.jam ?? item.ekuivalen ?? item.jumlah_jp ?? 0);
-        return { nama: nama.toString().trim(), jp };
+        const jp = item.jp ?? item.jam ?? item.ekuivalen ?? item.jumlah_jp ?? 0;
+        tambahkanItem(nama, jp);
       }
-      return null;
-    })
-    .filter(x => x && x.nama && x.nama !== "-");
-}
-
-function renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali) {
-  const boxTugas = document.getElementById("listTugasTambahanGuru");
-
-  // Ambil tugas tambahan dari SK, jika kosong cek dari Lapangan
-  let listTgs = ekstrakDaftarTugasTambahan(tugasSK);
-  if (listTgs.length === 0) {
-    listTgs = ekstrakDaftarTugasTambahan(tugasLapangan);
+    });
+  } else if (typeof parsed === "string") {
+    parsed.split(/[\n;,]+/).forEach(part => tambahkanItem(part, row.jp_tambahan_manual || 0));
   }
 
-  if (listTgs.length === 0) {
+  if (row.keterangan && row.keterangan.trim() !== "-" && row.keterangan.trim().length > 2) {
+    tambahkanItem(row.keterangan.trim(), row.jp_tambahan_manual || 0);
+  }
+
+  return hasil;
+}
+
+function renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali, jadwalPiketGuru) {
+  const boxTugas = document.getElementById("listTugasTambahanGuru");
+
+  const listLap = ekstrakDaftarTugasTambahan(tugasLapangan);
+  const listSK = ekstrakDaftarTugasTambahan(tugasSK);
+  const gabunganTugas = [...listLap];
+
+  listSK.forEach(tSk => {
+    const idx = gabunganTugas.findIndex(g => g.nama.toLowerCase() === tSk.nama.toLowerCase());
+    if (idx === -1) {
+      gabunganTugas.push(tSk);
+    } else if (gabunganTugas[idx].jp === 0 && tSk.jp > 0) {
+      gabunganTugas[idx].jp = tSk.jp;
+    }
+  });
+
+  if (gabunganTugas.length === 0) {
     boxTugas.innerHTML = `<p style="font-size:0.82rem; color:#64748b;">Tidak ada tugas tambahan struktural/khusus pada semester ini.</p>`;
   } else {
-    const totalJP = listTgs.reduce((a, t) => a + Number(t.jp || 0), 0);
-    boxTugas.innerHTML = listTgs.map((t, i) => `
+    const totalJP = gabunganTugas.reduce((a, t) => a + Number(t.jp || 0), 0);
+    boxTugas.innerHTML = gabunganTugas.map((t, i) => `
       <div class="tugas-item">
         <span><strong>${i + 1}. ${t.nama}</strong></span>
-        <span class="jp-pill">${t.jp} JP</span>
+        <span class="jp-pill">${t.jp > 0 ? `${t.jp} JP` : "Tugas Lapangan"}</span>
       </div>
-    `).join("") + `
+    `).join("") + (totalJP > 0 ? `
       <div style="text-align:right; font-size:0.82rem; font-weight:800; color:#0f4c81; margin-top:6px;">
         Total Ekuivalensi Tugas Tambahan: ${totalJP} JP
       </div>
-    `;
+    ` : "");
+  }
+
+  const boxPiket = document.getElementById("listJadwalPiketGuru");
+  if (boxPiket) {
+    const piketSorted = [...(jadwalPiketGuru || [])].sort(
+      (a, b) => a.urutan_hari - b.urutan_hari
+    );
+
+    if (piketSorted.length === 0) {
+      boxPiket.innerHTML = `<p style="font-size:0.82rem; color:#64748b;">Tidak terjadwal sebagai petugas piket harian pada semester ini.</p>`;
+    } else {
+      boxPiket.innerHTML = piketSorted.map((p, idx) => `
+        <div class="tugas-item">
+          <span><strong>${idx + 1}. Hari ${p.hari}</strong></span>
+          <span class="jp-pill" style="background:#fef3c7; color:#92400e;">${p.keterangan}</span>
+        </div>
+      `).join("");
+    }
   }
 
   const boxComp = document.getElementById("perbandinganAlokasiContainer");
-  const skRombel = parseJsonAman(tugasSK?.jp_rombel, {});
-  const lapRombel = parseJsonAman(tugasLapangan?.jp_rombel, {});
+  const skRombel = ekstrakPetaJpRombel(tugasSK);
+  const lapRombel = ekstrakPetaJpRombel(tugasLapangan);
 
   let totalSK = 0;
   let totalLap = 0;
@@ -431,10 +562,8 @@ function renderTugasTambahanDanPerbandingan(tugasSK, tugasLapangan, dataWali) {
     `;
   });
 
-  const arrMapelSK = parseJsonAman(tugasSK?.mapel_diampu, []);
-  const arrMapelLap = parseJsonAman(tugasLapangan?.mapel_diampu, []);
-  const mapelSK = (Array.isArray(arrMapelSK) ? arrMapelSK : [arrMapelSK]).filter(m => m && m !== "-").join(", ") || "-";
-  const mapelLap = (Array.isArray(arrMapelLap) ? arrMapelLap : [arrMapelLap]).filter(m => m && m !== "-").join(", ") || "-";
+  const mapelSK = ekstrakDaftarMapelRow(tugasSK);
+  const mapelLap = ekstrakDaftarMapelRow(tugasLapangan);
 
   boxComp.innerHTML = `
     <div style="font-size:0.78rem; margin-bottom:8px; background:#f8fafc; padding:8px; border-radius:8px;">
