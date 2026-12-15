@@ -1,4 +1,4 @@
-const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v2";
+const CACHE_DATA_GURU_KEY = "mypbm_cache_payload_v3";
 let activeHariFilter = "SEMUA";
 let currentGuruData = null;
 
@@ -13,6 +13,38 @@ function normalisasiNama(nama) {
 function getNamaMapelDariKode(kode) {
   const found = MASTER_KODE_MAPEL.find(m => m.kode === kode);
   return found ? found.nama : `Mata Pelajaran (${kode})`;
+}
+
+function deteksiKodeMapel(namaMapel) {
+  const txt = (namaMapel || "").trim().toLowerCase();
+  const exact = MASTER_KODE_MAPEL.find(m => m.nama.toLowerCase() === txt);
+  if (exact) return exact.kode;
+  if (txt.includes("agama")) return "A";
+  if (txt.includes("pancasila")) return "B";
+  if (txt.includes("indonesia tingkat lanjut")) return "X";
+  if (txt.includes("indonesia")) return "C";
+  if (txt.includes("matematika")) return "D";
+  if (txt.includes("sejarah")) return "E";
+  if (txt.includes("inggris")) return "F";
+  if (txt.includes("seni")) return "G";
+  if (txt.includes("mulok") || txt.includes("potensi daerah")) return "H";
+  if (txt.includes("jasmani") || txt.includes("pjok")) return "J";
+  if (txt.includes("informatika")) return "K";
+  if (txt.includes("ipas")) return "L";
+  if (txt.includes("kreativitas") || txt.includes("kewirausahaan")) return "M";
+  if (txt.includes("dasar-dasar") && (txt.includes("otomotif") || txt.includes("tkr"))) return "N";
+  if (txt.includes("dasar-dasar") && (txt.includes("tjkt") || txt.includes("tkj"))) return "O";
+  if (txt.includes("dasar-dasar") && (txt.includes("agribisnis") || txt.includes("perikanan"))) return "P";
+  if (txt.includes("dasar-dasar") && txt.includes("perhotelan")) return "Q";
+  if (txt.includes("kendaraan ringan") || txt.includes("tkr")) return "R";
+  if (txt.includes("komputer dan jaringan") || txt.includes("tkj")) return "S";
+  if (txt.includes("perikanan") || txt.includes("appl")) return "T";
+  if (txt.includes("perhotelan") || txt.includes("phl")) return "U";
+  if (txt.includes("fisika")) return "V";
+  if (txt.includes("biologi")) return "W";
+  if (txt.includes("bimbingan")) return "Y";
+  if (txt.includes("praktek kerja") || txt.includes("pkl")) return "Z";
+  return "";
 }
 
 function getHariIniIndonesia() {
@@ -130,12 +162,11 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
   statusEl.textContent = "⏳ Menyinkronkan dari Supabase...";
   try {
-    // Ambil dokumen SK/Jadwal terbaru
+    // 1. Ambil seluruh dokumen SK/Jadwal
     const { data: dokList, error: errDok } = await db
       .from("sk_dokumen")
       .select("*")
-      .order("updated_at", { ascending: false })
-      .limit(5);
+      .order("updated_at", { ascending: false });
 
     if (errDok) throw errDok;
     if (!dokList || dokList.length === 0) {
@@ -143,16 +174,19 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
       return;
     }
 
-    // Prioritaskan dokumen yang sudah punya jadwal harian di sk_jadwal_harian
+    // 2. Cek tabel sk_jadwal_harian untuk menemukan dokumen yang memiliki jadwal tersimpan
     let dokAktif = dokList[0];
     let jadwalRowsDb = [];
 
     for (const d of dokList) {
-      const { data: jCheck } = await db
+      const { data: jCheck, error: jErr } = await db
         .from("sk_jadwal_harian")
         .select("*")
         .eq("sk_id", d.id)
         .order("jam_ke");
+      if (jErr) {
+        console.warn("Error baca sk_jadwal_harian:", jErr.message);
+      }
       if (jCheck && jCheck.length > 0) {
         dokAktif = d;
         jadwalRowsDb = jCheck;
@@ -162,6 +196,7 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
 
     const skId = dokAktif.id;
 
+    // 3. Ambil data pembagian tugas & guru wali
     const [resTugas, resWali] = await Promise.all([
       db.from("sk_pembagian_tugas").select("*").eq("sk_id", skId).order("urutan"),
       db.from("sk_guru_wali").select("*").eq("sk_id", skId)
@@ -177,25 +212,83 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
       const rowNip = (row.nip || "").replace(/\s+/g, "");
       if (nipClean && rowNip && nipClean === rowNip) return true;
       const rowNama = normalisasiNama(row.nama_guru);
-      return rowNama === namaKey || (namaKey.length >= 6 && rowNama.includes(namaKey)) || (rowNama.length >= 6 && namaKey.includes(rowNama));
+      return rowNama === namaKey ||
+        (namaKey.length >= 6 && rowNama.includes(namaKey)) ||
+        (rowNama.length >= 6 && namaKey.includes(rowNama));
     };
 
-    const tugasSK = allTugas.find(t => (t.mode_data || "SK") === "SK" && matchGuru(t)) || null;
-    const tugasLapangan = allTugas.find(t => t.mode_data === "LAPANGAN" && matchGuru(t)) || tugasSK;
+    const listSK = allTugas.filter(t => (t.mode_data || "SK") === "SK");
+    const listLap = allTugas.filter(t => t.mode_data === "LAPANGAN");
 
-    const kodeGuruLapangan = tugasLapangan ? Number(tugasLapangan.kode_guru || tugasLapangan.urutan) : null;
+    const tugasSK = listSK.find(matchGuru) || null;
+    const tugasLapangan = listLap.find(matchGuru) || tugasSK;
 
+    // Kumpulkan semua kemungkinan kode_guru milik guru ini (dari urutan array & kolom kode_guru)
+    const kandidatKodeGuru = new Set();
+    if (tugasLapangan) {
+      if (tugasLapangan.kode_guru) kandidatKodeGuru.add(Number(tugasLapangan.kode_guru));
+      if (tugasLapangan.urutan) kandidatKodeGuru.add(Number(tugasLapangan.urutan));
+      const idxDiLap = listLap.findIndex(t => t.id === tugasLapangan.id);
+      if (idxDiLap !== -1) kandidatKodeGuru.add(idxDiLap + 1);
+    }
+    if (tugasSK) {
+      if (tugasSK.kode_guru) kandidatKodeGuru.add(Number(tugasSK.kode_guru));
+      if (tugasSK.urutan) kandidatKodeGuru.add(Number(tugasSK.urutan));
+      const idxDiSK = listSK.findIndex(t => t.id === tugasSK.id);
+      if (idxDiSK !== -1) kandidatKodeGuru.add(idxDiSK + 1);
+    }
+
+    const kodeUtama = tugasLapangan
+      ? Number(tugasLapangan.kode_guru || tugasLapangan.urutan || 0)
+      : (tugasSK ? Number(tugasSK.kode_guru || tugasSK.urutan || 0) : null);
+
+    // Kumpulkan pasangan (kode_mapel + rombelKey) yang diampu guru ini sebagai cadangan pencocokan
+    const pasanganMapelRombelGuru = new Set();
+    const sumberAktif = tugasLapangan || tugasSK;
+    if (sumberAktif) {
+      const multiMapel = sumberAktif.jp_rombel?._multi_mapel;
+      if (Array.isArray(multiMapel) && multiMapel.length > 0) {
+        multiMapel.forEach(mObj => {
+          const km = deteksiKodeMapel(mObj.mapel);
+          ROMBEL_KEYS.forEach(r => {
+            if (Number(mObj.jp_rombel?.[r.key] || 0) > 0 && km) {
+              pasanganMapelRombelGuru.add(`${km}|${r.key}`);
+            }
+          });
+        });
+      } else {
+        const kmList = (sumberAktif.mapel_diampu || []).map(deteksiKodeMapel).filter(Boolean);
+        ROMBEL_KEYS.forEach(r => {
+          if (Number(sumberAktif.jp_rombel?.[r.key] || 0) > 0) {
+            kmList.forEach(km => pasanganMapelRombelGuru.add(`${km}|${r.key}`));
+          }
+        });
+      }
+    }
+
+    // 4. Ekstrak jadwal pribadi guru dari sk_jadwal_harian
     const jadwalPribadi = [];
+    const kodeGuruTerdeteksiDiDb = new Set();
+
     jadwalRowsDb.forEach(row => {
-      const slots = row.slots || {};
+      // Antisipasi jika kolom slots tersimpan sebagai string JSON atau objek
+      let slots = row.slots || {};
+      if (typeof slots === "string") {
+        try { slots = JSON.parse(slots); } catch (e) { slots = {}; }
+      }
+
       ROMBEL_KEYS.forEach(r => {
-        const listIsi = slots[r.key] || [];
+        const listIsi = Array.isArray(slots[r.key]) ? slots[r.key] : [];
         listIsi.forEach(item => {
-          if (kodeGuruLapangan && Number(item.kode_guru) === kodeGuruLapangan) {
+          const kgItem = Number(item.kode_guru);
+          if (!isNaN(kgItem)) kodeGuruTerdeteksiDiDb.add(kgItem);
+
+          const cocokKodeGuru = kandidatKodeGuru.has(kgItem);
+          if (cocokKodeGuru) {
             jadwalPribadi.push({
-              hari: row.hari,
+              hari: (row.hari || "").toUpperCase(),
               jam_ke: Number(row.jam_ke),
-              waktu: row.waktu,
+              waktu: row.waktu || "-",
               rombel: r.label,
               kode_mapel: item.kode_mapel,
               nama_mapel: getNamaMapelDariKode(item.kode_mapel)
@@ -205,30 +298,57 @@ async function muatDataJadwalDanTugasGuru(session, forceRefresh = false) {
       });
     });
 
+    // Cadangan: Jika pencocokan kode_guru menghasilkan 0 slot padahal tabel jadwal ada isinya,
+    // cocokkan berdasarkan kode_mapel + kelas yang diampu guru tersebut
+    if (jadwalPribadi.length === 0 && jadwalRowsDb.length > 0 && pasanganMapelRombelGuru.size > 0) {
+      jadwalRowsDb.forEach(row => {
+        let slots = row.slots || {};
+        if (typeof slots === "string") {
+          try { slots = JSON.parse(slots); } catch (e) { slots = {}; }
+        }
+        ROMBEL_KEYS.forEach(r => {
+          const listIsi = Array.isArray(slots[r.key]) ? slots[r.key] : [];
+          listIsi.forEach(item => {
+            if (pasanganMapelRombelGuru.has(`${item.kode_mapel}|${r.key}`)) {
+              jadwalPribadi.push({
+                hari: (row.hari || "").toUpperCase(),
+                jam_ke: Number(row.jam_ke),
+                waktu: row.waktu || "-",
+                rombel: r.label,
+                kode_mapel: item.kode_mapel,
+                nama_mapel: getNamaMapelDariKode(item.kode_mapel)
+              });
+            }
+          });
+        });
+      });
+    }
+
     const dataWali = (resWali.data || []).find(w => normalisasiNama(w.nama_guru) === namaKey) || null;
 
-    let pesanDiagnostik = "";
-    if (jadwalRowsDb.length === 0) {
-      pesanDiagnostik = "Tabel sk_jadwal_harian di Supabase masih kosong. Silakan buka aplikasi skpbm lalu klik 'Simpan ke Supabase'.";
-    } else if (!tugasLapangan) {
-      pesanDiagnostik = `Nama "${session.nama_guru}" belum cocok dengan data di Pembagian Tugas SK/Lapangan.`;
-    }
+    // Susun info diagnostik lengkap untuk membantu pengecekan jika masih kosong
+    const infoDebug = [
+      `SK ID: ${skId.slice(0, 8)}... (${dokAktif.semester} ${dokAktif.tahun_ajaran})`,
+      `Baris sk_jadwal_harian terbaca: ${jadwalRowsDb.length} baris`,
+      `Kandidat Kode Guru akun ini: [${Array.from(kandidatKodeGuru).join(", ") || "kosong"}]`,
+      `Kode Guru di tabel jadwal: [${Array.from(kodeGuruTerdeteksiDiDb).slice(0, 15).join(", ") || "kosong"}]`
+    ].join(" | ");
 
     currentGuruData = {
       dokumen: dokAktif,
       tugasSK,
       tugasLapangan,
-      kodeGuruLapangan,
+      kodeGuruLapangan: kodeUtama,
       jadwalPribadi,
       dataWali,
-      pesanDiagnostik
+      infoDebug
     };
 
     localStorage.setItem(cacheKey, JSON.stringify(currentGuruData));
     renderSemuaTampilanGuru(currentGuruData);
-    statusEl.textContent = pesanDiagnostik
-      ? "⚠️ Perlu Sinkronisasi Data"
-      : "🟢 Tersinkron dengan Jadwal Kurikulum";
+    statusEl.textContent = jadwalPribadi.length > 0
+      ? "🟢 Tersinkron dengan Jadwal Kurikulum"
+      : "⚠️ Jadwal Harian di Supabase Belum Terisi";
   } catch (err) {
     console.error("Error muatDataJadwalDanTugasGuru:", err);
     statusEl.textContent = "🔴 Gagal koneksi: " + err.message;
@@ -242,7 +362,7 @@ function renderSemuaTampilanGuru(data) {
     `Semester ${dokumen.semester} TA ${dokumen.tahun_ajaran}`;
   document.getElementById("profNomorSK").textContent = dokumen.nomor_sk || "-";
   document.getElementById("kodeGuruBadge").textContent =
-    kodeGuruLapangan ? `Kode Guru: #${kodeGuruLapangan}` : "Kode Guru: Tidak Cocok";
+    kodeGuruLapangan ? `Kode Guru: #${kodeGuruLapangan}` : "Kode Guru: -";
 
   const hariIni = getHariIniIndonesia();
   const jpHariIni = jadwalPribadi.filter(j => j.hari === hariIni).length;
@@ -302,11 +422,14 @@ function renderJadwalPribadi(data) {
   });
 
   container.innerHTML = html || `
-    <div class="card" style="text-align:center; padding:24px;">
+    <div class="card" style="text-align:center; padding:20px;">
       <strong>Belum ada jadwal mengajar yang tampil untuk akun Anda.</strong>
-      <p style="font-size:0.82rem; color:#b45309; margin-top:8px;">
-        ${data.pesanDiagnostik || "Guru ini memiliki 0 JP tatap muka pada Jadwal Lapangan."}
+      <p style="font-size:0.8rem; color:#b45309; margin-top:8px;">
+        Pastikan di aplikasi <strong>skpbm</strong> Bapak sudah klik <em>Auto-Generate Jadwal Harian</em> lalu klik tombol <strong>💾 Simpan ke Supabase</strong>.
       </p>
+      <div style="margin-top:10px; padding:8px; background:#f8fafc; border-radius:8px; font-size:0.72rem; color:#475569; text-align:left; word-break:break-word;">
+        <strong>Info Diagnostik:</strong><br/>${data.infoDebug || "-"}
+      </div>
     </div>
   `;
 }
