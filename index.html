@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f4c81" />
+  <title>MyPBM — Portal Jadwal & Tugas Guru SMKN 1 Wakatobi</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+  <!-- HALAMAN LOGIN GURU -->
+  <div id="loginScreen" class="login-wrapper">
+    <div class="login-card">
+      <div class="login-logo">📘</div>
+      <h1 class="login-title">MyPBM SMKN 1 Wakatobi</h1>
+      <p class="login-subtitle">Portal Jadwal Mengajar, Beban Jam & Tugas Tambahan Guru</p>
+
+      <form id="formLoginGuru" class="login-form">
+        <div class="form-group">
+          <label for="inpNoHp">Nomor HP (Username)</label>
+          <input type="tel" id="inpNoHp" class="form-control" placeholder="Contoh: 08529887xxxx" required autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="inpPassword">Kata Sandi</label>
+          <input type="password" id="inpPassword" class="form-control" placeholder="Default: 123456" required autocomplete="current-password" />
+        </div>
+        <div id="loginErrorBox" class="alert-error hidden"></div>
+        <button type="submit" id="btnSubmitLogin" class="btn btn-primary btn-block">Masuk ke Portal Guru</button>
+      </form>
+
+      <div class="login-footer">
+        <small>Gunakan nomor HP terdaftar dan sandi default <strong>123456</strong></small>
+      </div>
+    </div>
+  </div>
+
+  <!-- DASHBOARD UTAMA GURU -->
+  <div id="appDashboard" class="app-container hidden">
+    <!-- HEADER -->
+    <header class="app-header no-print">
+      <div class="header-top">
+        <div>
+          <span id="badgePeriodeAktif" class="pill-periode">Memuat Periode...</span>
+          <h2 id="txtNamaGuruHeader" class="guru-name">-</h2>
+          <small id="txtNipGuruHeader" class="guru-nip">-</small>
+        </div>
+        <div class="header-actions">
+          <button type="button" id="btnRefreshData" class="btn-icon" title="Sinkronkan Data Terbaru">🔄</button>
+          <button type="button" id="btnPrintJadwal" class="btn-icon" title="Cetak Jadwal Pribadi">🖨️</button>
+          <button type="button" id="btnLogout" class="btn-icon btn-logout" title="Keluar">🚪</button>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <span id="connStatusText">🟢 Data Tersinkron</span>
+        <span id="kodeGuruBadge" class="kode-badge">Kode Jadwal: -</span>
+      </div>
+    </header>
+
+    <!-- KONTEN UTAMA -->
+    <main class="main-content">
+
+      <!-- TAB 1: JADWAL MENGAJAR HARIAN -->
+      <section id="viewJadwal" class="tab-view active">
+        <div class="summary-strip">
+          <div class="stat-box">
+            <span class="stat-label">Jadwal Hari Ini</span>
+            <strong id="statJamHariIni" class="stat-val">0 JP</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Total Jadwal Lapangan</span>
+            <strong id="statTotalJadwalMinggu" class="stat-val">0 JP</strong>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">Beban SK (Dapodik)</span>
+            <strong id="statTotalSK" class="stat-val">0 JP</strong>
+          </div>
+        </div>
+
+        <!-- Filter Hari -->
+        <div class="hari-pills no-print" id="filterHariPills">
+          <button type="button" class="pill-btn active" data-hari="SEMUA">Semua Hari</button>
+          <button type="button" class="pill-btn" data-hari="SENIN">Senin</button>
+          <button type="button" class="pill-btn" data-hari="SELASA">Selasa</button>
+          <button type="button" class="pill-btn" data-hari="RABU">Rabu</button>
+          <button type="button" class="pill-btn" data-hari="KAMIS">Kamis</button>
+          <button type="button" class="pill-btn" data-hari="JUMAT">Jumat</button>
+          <button type="button" class="pill-btn" data-hari="SABTU">Sabtu</button>
+        </div>
+
+        <div id="jadwalGuruContainer" class="cards-stack"></div>
+      </section>
+
+      <!-- TAB 2: TUGAS TAMBAHAN & PERBANDINGAN ALOKASI DAPODIK VS LAPANGAN -->
+      <section id="viewTugas" class="tab-view">
+        <div class="card">
+          <h3 class="card-title">🎖️ Tugas Tambahan Semester Ini</h3>
+          <div id="listTugasTambahanGuru"></div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">⚖️ Perbandingan Alokasi Jam: Versi SK (Dapodik) vs Lapangan</h3>
+          <p class="card-desc">Rincian jam tatap muka per mata pelajaran dan rombel berdasarkan SK Pembagian Tugas dan Jadwal Lapangan.</p>
+          <div id="perbandinganAlokasiContainer"></div>
+        </div>
+
+        <div id="cardGuruWaliContainer" class="card hidden">
+          <h3 class="card-title">👨‍🏫 Daftar Siswa Binaan (Guru Wali)</h3>
+          <div id="listSiswaWaliGuru"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PROFIL & GANTI PASSWORD -->
+      <section id="viewProfil" class="tab-view">
+        <div class="card">
+          <h3 class="card-title">👤 Informasi Akun Guru</h3>
+          <table class="info-table">
+            <tr><td>Nama Lengkap</td><td id="profNama">-</td></tr>
+            <tr><td>NIP / NI PPPK</td><td id="profNip">-</td></tr>
+            <tr><td>Nomor HP Login</td><td id="profHp">-</td></tr>
+            <tr><td>Nomor SK Aktif</td><td id="profNomorSK">-</td></tr>
+          </table>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">🔐 Ubah Kata Sandi</h3>
+          <form id="formGantiPassword">
+            <div class="form-group">
+              <label>Kata Sandi Baru</label>
+              <input type="password" id="newPass1" class="form-control" minlength="4" placeholder="Minimal 4 karakter" required />
+            </div>
+            <div class="form-group">
+              <label>Ulangi Kata Sandi Baru</label>
+              <input type="password" id="newPass2" class="form-control" minlength="4" placeholder="Ketik ulang sandi baru" required />
+            </div>
+            <button type="submit" class="btn btn-primary btn-block">Simpan Kata Sandi Baru</button>
+          </form>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- BOTTOM NAVIGATION BAR (MOBILE-FIRST) -->
+    <nav class="bottom-nav no-print">
+      <button type="button" class="nav-item active" data-target="viewJadwal">
+        <span class="nav-icon">📅</span>
+        <span class="nav-label">Jadwal Mengajar</span>
+      </button>
+      <button type="button" class="nav-item" data-target="viewTugas">
+        <span class="nav-icon">📊</span>
+        <span class="nav-label">Tugas & JP</span>
+      </button>
+      <button type="button" class="nav-item" data-target="viewProfil">
+        <span class="nav-icon">⚙️</span>
+        <span class="nav-label">Akun</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="auth.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
