@@ -6,33 +6,100 @@
   <meta name="theme-color" content="#0f4c81" />
   <title>MyPBM — Portal Jadwal & Tugas Guru SMKN 1 Wakatobi</title>
   <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
-  <!-- HALAMAN LOGIN GURU -->
+  <!-- HALAMAN LOGIN GURU (DESAIN MODERN) -->
   <div id="loginScreen" class="login-wrapper">
+    <!-- Dekorasi Latar Belakang -->
+    <div class="login-bg-shape shape-1"></div>
+    <div class="login-bg-shape shape-2"></div>
+
     <div class="login-card">
-      <div class="login-logo">📘</div>
-      <h1 class="login-title">MyPBM SMKN 1 Wakatobi</h1>
-      <p class="login-subtitle">Portal Jadwal Mengajar, Beban Jam & Tugas Tambahan Guru</p>
+      <div class="login-card-accent"></div>
+
+      <div class="login-header">
+        <div class="school-pill">
+          <span class="dot-live"></span>
+          SMK NEGERI 1 WAKATOBI
+        </div>
+
+        <div class="login-logo-box">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+            <path d="M8 7h8"></path>
+            <path d="M8 11h6"></path>
+          </svg>
+        </div>
+
+        <h1 class="login-title">MyPBM Portal</h1>
+        <p class="login-subtitle">Jadwal Mengajar, Beban Jam & Tugas Tambahan Guru</p>
+      </div>
 
       <form id="formLoginGuru" class="login-form">
         <div class="form-group">
-          <label for="inpNoHp">Nomor HP (Username)</label>
-          <input type="tel" id="inpNoHp" class="form-control" placeholder="Contoh: 08529887xxxx" required autocomplete="username" />
+          <label for="inpNoHp">Nomor HP Terdaftar</label>
+          <div class="input-with-icon">
+            <span class="input-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                <line x1="12" y1="18" x2="12.01" y2="18"></line>
+              </svg>
+            </span>
+            <input type="tel" id="inpNoHp" class="form-control has-icon" placeholder="Contoh: 08529887xxxx" required autocomplete="username" />
+          </div>
         </div>
+
         <div class="form-group">
           <label for="inpPassword">Kata Sandi</label>
-          <input type="password" id="inpPassword" class="form-control" placeholder="Default: 123456" required autocomplete="current-password" />
+          <div class="input-with-icon">
+            <span class="input-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+              </svg>
+            </span>
+            <input type="password" id="inpPassword" class="form-control has-icon has-toggle" placeholder="Masukkan kata sandi" required autocomplete="current-password" />
+            <button type="button" id="btnTogglePass" class="btn-toggle-pass" aria-label="Tampilkan atau sembunyikan kata sandi" title="Lihat Sandi">
+              <svg id="iconEyeOpen" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg id="iconEyeClosed" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                <line x1="1" y1="1" x2="23" y2="23"></line>
+              </svg>
+            </button>
+          </div>
         </div>
+
         <div id="loginErrorBox" class="alert-error hidden"></div>
-        <button type="submit" id="btnSubmitLogin" class="btn btn-primary btn-block">Masuk ke Portal Guru</button>
+
+        <button type="submit" id="btnSubmitLogin" class="btn btn-primary btn-block btn-login-modern">
+          <span>Masuk ke Portal Guru</span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </button>
       </form>
 
       <div class="login-footer">
-        <small>Gunakan nomor HP terdaftar dan sandi default <strong>123456</strong></small>
+        <div class="hint-box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="16" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+          </svg>
+          <span>Sandi awal standar: <strong>123456</strong></span>
+        </div>
+        <p class="copyright-text">Kurikulum &bull; SMKN 1 Wakatobi</p>
       </div>
     </div>
   </div>
@@ -164,6 +231,25 @@
       </button>
     </nav>
   </div>
+
+  <!-- Script kecil khusus UI toggle lihat password (tidak menyentuh logika auth/app) -->
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      const btnToggle = document.getElementById("btnTogglePass");
+      const inpPass = document.getElementById("inpPassword");
+      const eyeOpen = document.getElementById("iconEyeOpen");
+      const eyeClosed = document.getElementById("iconEyeClosed");
+
+      if (btnToggle && inpPass) {
+        btnToggle.addEventListener("click", function () {
+          const isPass = inpPass.type === "password";
+          inpPass.type = isPass ? "text" : "password";
+          eyeOpen.classList.toggle("hidden", isPass);
+          eyeClosed.classList.toggle("hidden", !isPass);
+        });
+      }
+    });
+  </script>
 
   <script src="config.js"></script>
   <script src="auth.js"></script>
